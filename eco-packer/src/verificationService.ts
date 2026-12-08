@@ -43,6 +43,7 @@ let forgePromise: Promise<ForgeModule> | null = null;
 
 async function loadForge(): Promise<ForgeModule> {
   if (!forgePromise) {
+    // @ts-ignore -- types come from @types/node-forge in eco-packer; the client bundles the same package without them
     forgePromise = import('node-forge')
       .then(module => (module as unknown as { default?: ForgeModule }).default ?? (module as unknown as ForgeModule))
       .catch(error => {
@@ -150,7 +151,11 @@ function extractTstInfo(forge: ForgeModule, contentInfo: any): { tstInfo: any; s
   }
 
   const eContentOctet = eContentWrapper.value[0];
-  const tstDer = forge.asn1.toDer(eContentOctet).getBytes();
+  // eContent is an OCTET STRING whose *content* is the DER of TSTInfo. Re-serialising the OCTET STRING node itself
+  // (toDer) yields an OCTET STRING again, so tstInfo.value[n] would index characters instead of ASN.1 nodes.
+  const tstDer = typeof eContentOctet.value === 'string'
+    ? eContentOctet.value
+    : forge.asn1.toDer(eContentOctet).getBytes();
   const tstInfo = forge.asn1.fromDer(tstDer);
 
   return { tstInfo, signedData };
@@ -195,7 +200,9 @@ function createHashMismatchErrors(hashMatches: boolean | null): string[] {
 
 function parseMockToken(tsrTokenB64: string): Record<string, any> | null {
   try {
-    const json = Buffer.from(tsrTokenB64, 'base64').toString('utf8');
+    // atob/TextDecoder instead of Buffer so this module also runs in browsers (the client reuses it).
+    const bin = atob(tsrTokenB64.replace(/\s+/g, ''));
+    const json = new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
     const parsed = JSON.parse(json);
     return parsed && typeof parsed === 'object' && parsed.hashedMessage ? parsed : null;
   } catch {
@@ -323,7 +330,34 @@ function verifyPkcs7Signature(
 
   try {
     const md = buildMessageDigest(forge, digestAlgorithmNode);
-    const signedAttrsDer = forge.asn1.toDer(signedAttrsNode).getBytes();
+
+    // CMS (RFC 5652 §5.4): the signature covers signedAttrs re-encoded as an explicit SET OF (tag 0x31),
+    // not with the [0] IMPLICIT tag it carries inside SignerInfo.
+    const signedAttrsSet = forge.asn1.create(
+      forge.asn1.Class.UNIVERSAL,
+      forge.asn1.Type.SET,
+      true,
+      signedAttrsNode.value
+    );
+    const signedAttrsDer = forge.asn1.toDer(signedAttrsSet).getBytes();
+
+    // Bind the signature to the content: signedAttrs.messageDigest must equal hash(eContent = TSTInfo DER).
+    const eContentBytes = signedData.value?.[2]?.value?.[1]?.value?.[0]?.value;
+    const MESSAGE_DIGEST_OID = '1.2.840.113549.1.9.4';
+    const mdAttr = (signedAttrsNode.value as any[]).find((attr) => {
+      const oidNode = attr?.value?.[0];
+      return oidNode && forge.asn1.derToOid(oidNode.value) === MESSAGE_DIGEST_OID;
+    });
+    const declaredDigest = mdAttr?.value?.[1]?.value?.[0]?.value;
+    if (typeof eContentBytes !== 'string' || typeof declaredDigest !== 'string') {
+      throw new Error('signedAttrs sin messageDigest o SignedData sin eContent: no se puede enlazar la firma al TSTInfo.');
+    }
+    const contentMd = buildMessageDigest(forge, digestAlgorithmNode);
+    contentMd.update(eContentBytes);
+    if (contentMd.digest().bytes() !== declaredDigest) {
+      throw new Error('El messageDigest firmado no coincide con el TSTInfo del token.');
+    }
+
     md.update(signedAttrsDer);
     const signatureNode = signerInfo.value?.[5];
     if (!signatureNode) {
@@ -340,10 +374,23 @@ function verifyPkcs7Signature(
     try {
       const caStore = forge.pki.createCaStore(options.trustedRootsPem);
       const chain = buildChainForVerification(signerCert, certificates);
-      forge.pki.verifyCertificateChain(caStore, chain);
+      // RFC 3161 §2.3 requires the TSA certificate to carry a CRITICAL extendedKeyUsage = id-kp-timeStamping.
+      // node-forge rejects any critical extension it does not model; accept exactly that one on the leaf and nothing else.
+      const leafCriticalOk = (cert: any): boolean =>
+        (cert.extensions ?? []).filter((e: any) => e.critical).every(
+          (e: any) => e.name === 'extKeyUsage' && e.timeStamping === true
+        );
+      forge.pki.verifyCertificateChain(caStore, chain, (verified: any, depth: number, certs: any[]) => {
+        if (verified === true) return true;
+        // forge passes the error *code* string (error.error) to this callback, not the error object.
+        const unsupportedCritical = verified === 'forge.pki.UnsupportedCertificate';
+        if (unsupportedCritical && depth === 0 && leafCriticalOk(certs[0])) return true;
+        return verified;
+      });
       trustChainVerified = true;
     } catch (error) {
-      warnings.push(`No se pudo verificar la cadena del TSA: ${error instanceof Error ? error.message : String(error)}`);
+      const detail = error instanceof Error ? error.message : (typeof (error as any)?.message === 'string' ? `${(error as any).message}${(error as any).error ? ` [${(error as any).error}]` : ''}` : String(error));
+      warnings.push(`No se pudo verificar la cadena del TSA: ${detail}`);
     }
   }
 
@@ -384,11 +431,12 @@ export class VerificationService {
         : [];
 
       return {
-        ok: hashMatches !== false,
+        ok: false,
         statusCode: 0,
         statusDescription: 'Mock timestamp (sin TSA real)',
         hashMatches,
-        signatureVerified: hashMatches !== false,
+        // A simulated token has NO signature: never report it as signature-verified.
+        signatureVerified: false,
         trustChainVerified: false,
         timestamp: mockToken.genTime,
         policy: mockToken.policy,

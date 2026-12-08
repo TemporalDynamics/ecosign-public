@@ -1,0 +1,30 @@
+{
+  "name": "@ecosign/mcp",
+  "version": "0.1.0",
+  "description": "Official offline-first MCP stdio server for EcoSign: verify .eco artifacts, hash files locally, certify hash-only with scoped API keys, and inspect workspace workflows.",
+  "type": "module",
+  "bin": {
+    "ecosign-mcp": "./dist/ecosign-mcp.mjs"
+  },
+  "files": [
+    "dist/ecosign-mcp.mjs",
+    "README.md",
+    "SKILL.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs"
+  },
+  "keywords": [
+    "ecosign",
+    "mcp",
+    "model-context-protocol",
+    "eco",
+    "verification",
+    "cryptography",
+    "rfc8785",
+    "rfc3161",
+    "rekor",
+    "zero-knowledge"
+  ],
+  "license": "MIT"
+}

@@ -1,0 +1,21 @@
+{
+  "name": "@ecosign/cli",
+  "version": "0.2.0",
+  "description": "Offline-first agentic CLI for EcoSign (.eco verification, local SHA-256 hashing, and API workflows)",
+  "type": "module",
+  "bin": {
+    "ecosign": "./dist/ecosign.mjs"
+  },
+  "files": [
+    "dist",
+    "SKILL.md",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "license": "MIT"
+}

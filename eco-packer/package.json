@@ -34,7 +34,7 @@
     "temporal-dynamics"
   ],
   "author": "Temporal Dynamics LLC",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "dependencies": {
     "jsonschema": "^1.5.0",
     "jszip": "^3.10.1",

@@ -1,0 +1,8 @@
+{
+  "name": "@ecosign/verifier",
+  "version": "2.0.0",
+  "description": "Offline cryptographic verifier for EcoSign .eco v2 evidence certificates (RFC 8785 JCS, Ed25519, RFC 3161 TSA / CMS RFC 5652, Sigstore Rekor RFC 6962, OpenTimestamps Bitcoin).",
+  "type": "module",
+  "main": "./src/index.ts",
+  "license": "MIT"
+}
